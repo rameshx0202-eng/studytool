@@ -108,6 +108,7 @@ export default function App() {
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleting, setDeleting] = useState<number | null>(null);
+  const [downloading, setDownloading] = useState<number | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -220,29 +221,31 @@ export default function App() {
     }
   };
 
-  // FIXED: Fetch as blob first so the download attribute works for cross-origin Supabase URLs
   const handleDownload = async (file: StudyFile) => {
-    const { data } = await supabase.storage
-      .from('study-materials')
-      .createSignedUrl(file.file_path, 3600);
+    setDownloading(file.id);
+    try {
+      const { data, error } = await supabase.storage
+        .from('study-materials')
+        .createSignedUrl(file.file_path, 3600);
 
-    if (data?.signedUrl) {
-      try {
-        const response = await fetch(data.signedUrl);
-        if (!response.ok) throw new Error('Download failed');
-        const blob = await response.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = file.file_name;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(blobUrl);
-      } catch {
-        // Fallback: open in new tab if fetch fails
-        window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
-      }
+      if (error || !data?.signedUrl) throw new Error('Could not create download link');
+
+      const response = await fetch(data.signedUrl);
+      if (!response.ok) throw new Error(`Download failed: ${response.status}`);
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = file.file_name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      console.error('Download error:', err);
+      alert('Download failed. Please try again.');
+    } finally {
+      setDownloading(null);
     }
   };
 
@@ -399,10 +402,14 @@ export default function App() {
         </button>
         <button
           onClick={() => handleDownload(file)}
-          className="p-2 sm:p-2.5 text-emerald-600 hover:bg-emerald-100 rounded-lg sm:rounded-xl transition-colors"
-          title="Download"
+          disabled={downloading === file.id}
+          className="p-2 sm:p-2.5 text-emerald-600 hover:bg-emerald-100 rounded-lg sm:rounded-xl transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          title={downloading === file.id ? 'Downloading...' : 'Download'}
         >
-          <Download className="w-4 h-4 sm:w-5 sm:h-5" />
+          {downloading === file.id
+            ? <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
+            : <Download className="w-4 h-4 sm:w-5 sm:h-5" />
+          }
         </button>
         {isAdmin && (
           <>
