@@ -224,20 +224,16 @@ export default function App() {
   const handleDownload = async (file: StudyFile) => {
     setDownloading(file.id);
     try {
+      // Pass download: file.file_name so Supabase sets Content-Disposition: attachment
+      // This makes the browser save the file instead of opening it, with no CORS issues
       const { data, error } = await supabase.storage
         .from('study-materials')
-        .download(file.file_path);
+        .createSignedUrl(file.file_path, 3600, { download: file.file_name });
 
-      if (error || !data) throw error ?? new Error('Download returned no data');
+      if (error || !data?.signedUrl) throw error ?? new Error('Could not create download link');
 
-      const blobUrl = URL.createObjectURL(data);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = file.file_name;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
+      // Navigate to the signed URL — browser will download because of attachment header
+      window.location.href = data.signedUrl;
     } catch (err) {
       console.error('Download error:', err);
       alert('Download failed. Please try again.');
