@@ -226,14 +226,11 @@ export default function App() {
     try {
       const { data, error } = await supabase.storage
         .from('study-materials')
-        .createSignedUrl(file.file_path, 3600);
+        .download(file.file_path);
 
-      if (error || !data?.signedUrl) throw new Error('Could not create download link');
+      if (error || !data) throw error ?? new Error('Download returned no data');
 
-      const response = await fetch(data.signedUrl);
-      if (!response.ok) throw new Error(`Download failed: ${response.status}`);
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
+      const blobUrl = URL.createObjectURL(data);
       const a = document.createElement('a');
       a.href = blobUrl;
       a.download = file.file_name;
