@@ -224,16 +224,75 @@ export default function App() {
   const handleDownload = async (file: StudyFile) => {
     setDownloading(file.id);
     try {
-      // Pass download: file.file_name so Supabase sets Content-Disposition: attachment
-      // This makes the browser save the file instead of opening it, with no CORS issues
-      const { data, error } = await supabase.storage
+      const pathParts = file.file_path.split('/');
+      const folder = pathParts.slice(0, -1).join('/') || 'study_files';
+      const fileName = pathParts[pathParts.length - 1];
+      const nameWithoutExt = fileName.includes('.') ? fileName.split('.').slice(0, -1).join('.') : fileName;
+
+      console.log('[Download] file_path:', file.file_path, 'folder:', folder, 'nameWithoutExt:', nameWithoutExt);
+
+      // Step 1: try direct download (works for small/non-chunked files)
+      const { data: directBlob, error: directError } = await supabase.storage
         .from('study-materials')
-        .createSignedUrl(file.file_path, 3600, { download: file.file_name });
+        .download(file.file_path);
 
-      if (error || !data?.signedUrl) throw error ?? new Error('Could not create download link');
+      console.log('[Download] step1 direct:', directError ? directError.message : 'OK');
 
-      // Navigate to the signed URL — browser will download because of attachment header
-      window.location.href = data.signedUrl;
+      if (!directError && directBlob) {
+        const blobUrl = URL.createObjectURL(directBlob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = file.file_name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(blobUrl);
+        return;
+      }
+
+      // Step 2: file not found directly — may be chunked. Search for chunks.
+      const { data: listData, error: listError } = await supabase.storage
+        .from('study-materials')
+        .list(folder, { search: nameWithoutExt });
+
+      console.log('[Download] step2 list:', listError ? listError.message : `found ${listData?.length ?? 0} items`, listData?.map(f => f.name));
+
+      if (listError || !listData || listData.length === 0) {
+        throw new Error(`File not found in storage. Path tried: ${file.file_path}`);
+      }
+
+      const chunks = listData
+        .filter(f => f.name.includes('_chunk_'))
+        .sort((a, b) => {
+          const ai = parseInt(a.name.match(/_chunk_(\d+)/)?.[1] ?? '0');
+          const bi = parseInt(b.name.match(/_chunk_(\d+)/)?.[1] ?? '0');
+          return ai - bi;
+        });
+
+      console.log('[Download] chunks found:', chunks.map(c => c.name));
+
+      if (chunks.length === 0) throw new Error('No chunks found for this file');
+
+      // Step 3: download each chunk and combine
+      const blobs: Blob[] = [];
+      for (const chunk of chunks) {
+        const { data: chunkBlob, error: chunkErr } = await supabase.storage
+          .from('study-materials')
+          .download(`${folder}/${chunk.name}`);
+        console.log('[Download] chunk', chunk.name, chunkErr ? chunkErr.message : 'OK');
+        if (chunkErr || !chunkBlob) throw chunkErr ?? new Error(`Failed to download chunk: ${chunk.name}`);
+        blobs.push(chunkBlob);
+      }
+
+      const combined = new Blob(blobs);
+      const blobUrl = URL.createObjectURL(combined);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = file.file_name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
     } catch (err) {
       console.error('Download error:', err);
       alert('Download failed. Please try again.');
